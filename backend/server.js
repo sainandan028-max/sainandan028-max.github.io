@@ -38,7 +38,7 @@ function createAppServer(options = {}) {
         return callback(new Error('Origin not allowed by CORS'));
       },
       methods: ['GET', 'POST', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning'],
     })
   );
 

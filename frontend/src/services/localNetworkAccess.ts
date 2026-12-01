@@ -102,6 +102,9 @@ export async function checkBackendReachability(
       cache: 'no-store',
       signal: controller.signal,
     };
+    if (httpBaseUrl.includes('ngrok')) {
+      fetchInit.headers = { 'ngrok-skip-browser-warning': 'true' };
+    }
     if (addressSpace !== 'public') {
       fetchInit.targetAddressSpace = addressSpace;
     }
