@@ -99,15 +99,29 @@ function setupWebSocketServer(server, sessionManager, authManager) {
             sendJson(ws, { type: 'error', code: 'ALREADY_REGISTERED', error: 'Already registered.' });
             return;
           }
-          const tokenCheck = authManager.verifyToken(msg.token);
-          if (!tokenCheck.valid) {
-            sendJson(ws, {
-              type: 'error',
-              code: 'UNAUTHORIZED',
-              error: `Administrator authentication required: ${tokenCheck.reason}`,
-            });
-            ws.close(4003, 'Unauthorized');
-            return;
+          const passwordRequired = authManager.isPasswordConfigured();
+          if (passwordRequired) {
+            const tokenCheck = authManager.verifyToken(msg.token);
+            if (!tokenCheck.valid) {
+              sendJson(ws, {
+                type: 'error',
+                code: 'UNAUTHORIZED',
+                error: `Administrator authentication required: ${tokenCheck.reason}`,
+              });
+              ws.close(4003, 'Unauthorized');
+              return;
+            }
+          } else {
+            const isLoopback = clientIp === '127.0.0.1' || clientIp === '::1';
+            if (!isLoopback) {
+              sendJson(ws, {
+                type: 'error',
+                code: 'UNAUTHORIZED',
+                error: 'Local receiver access is restricted to this laptop (127.0.0.1).',
+              });
+              ws.close(4003, 'Unauthorized');
+              return;
+            }
           }
           const result = sessionManager.registerReceiver(ws, clientIp);
           if (!result.ok) {

@@ -65,11 +65,13 @@ function createAppServer(options = {}) {
   }
 
   app.get('/api/health', (req, res) => {
+    const passwordRequired = authManager.isPasswordConfigured();
     res.json({
       ok: true,
       service: 'live-screen-share-backend',
       port,
-      passwordConfigured: authManager.isPasswordConfigured(),
+      passwordConfigured: passwordRequired,
+      requirePassword: passwordRequired,
       session: sessionManager.getStatusSnapshot(),
       timestamp: Date.now(),
     });
@@ -178,9 +180,9 @@ if (require.main === module) {
       console.log('  Sender WS    : No active non-internal IPv4 LAN interface detected');
     }
     if (!instance.authManager.isPasswordConfigured()) {
-      console.log('');
-      console.log('  [WARNING] ADMIN_PASSWORD is missing or still set to default!');
-      console.log('            Set a strong ADMIN_PASSWORD in .env before /admin login.');
+      console.log('  Receiver Auth: Local laptop loopback (127.0.0.1) — ready for /admin');
+    } else {
+      console.log('  Receiver Auth: ADMIN_PASSWORD enabled');
     }
     console.log('==========================================================');
     console.log('  Keep this laptop awake and connected to your network.');

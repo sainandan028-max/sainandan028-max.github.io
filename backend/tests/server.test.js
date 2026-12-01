@@ -234,3 +234,20 @@ test('single sender/receiver, WebRTC signalling, and persistent admin-to-sender 
     await stopTestServer(srv);
   }
 });
+
+test('passwordless loopback /admin mode when ADMIN_PASSWORD is empty', async () => {
+  const srv = await startTestServer('');
+  try {
+    const healthRes = await fetch(`${srv.baseUrl}/api/health`);
+    const health = await healthRes.json();
+    assert.equal(health.requirePassword, false);
+
+    const receiver = await connectWs(srv.wsUrl);
+    receiver.send(JSON.stringify({ type: 'receiver-join' }));
+    const rxJoined = await receiver.nextMessage((m) => m.type === 'joined');
+    assert.equal(rxJoined.role, 'receiver');
+    receiver.close();
+  } finally {
+    await stopTestServer(srv);
+  }
+});

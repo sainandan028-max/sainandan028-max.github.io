@@ -34,6 +34,8 @@ export const AdminPage: React.FC = () => {
       ? sessionStorage.getItem(TOKEN_STORAGE_KEY)
       : null
   );
+  const [requirePassword, setRequirePassword] = useState(false);
+  const [backendReady, setBackendReady] = useState(false);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
@@ -241,12 +243,16 @@ export const AdminPage: React.FC = () => {
   );
 
   const connectReceiverWs = useCallback(
-    async (loadedConfig: AppConfig, adminToken: string) => {
+    async (loadedConfig: AppConfig, adminToken: string | null) => {
       const wsUrl = loadedConfig.receiverWebSocketUrl;
       const httpBase = wsUrlToHttpBase(wsUrl);
       const addressSpace = getAddressSpaceForUrl(wsUrl);
 
       const reachability = await checkBackendReachability(httpBase, addressSpace);
+      setBackendReady(reachability.reachable);
+      if (reachability.requirePassword !== undefined) {
+        setRequirePassword(reachability.requirePassword);
+      }
       setDiagnostics((prev) => ({
         ...prev,
         targetEndpoint: wsUrl,
@@ -271,10 +277,11 @@ export const AdminPage: React.FC = () => {
                 websocketConnected: 'PASS',
                 lastError: null,
               }));
-              signallingRef.current?.send({
-                type: 'receiver-join',
-                token: adminToken,
-              });
+              signallingRef.current?.send(
+                adminToken
+                  ? { type: 'receiver-join', token: adminToken }
+                  : { type: 'receiver-join' }
+              );
             } else if (state === 'error' || state === 'closed') {
               setWsConnected(false);
               setSenderOnline(false);
@@ -317,6 +324,10 @@ export const AdminPage: React.FC = () => {
         );
         if (cancelled) return;
 
+        setBackendReady(reachability.reachable);
+        const needsPw = Boolean(reachability.requirePassword);
+        setRequirePassword(needsPw);
+
         setDiagnostics((prev) => ({
           ...prev,
           localNetworkPermission: reachability.permission,
@@ -324,8 +335,8 @@ export const AdminPage: React.FC = () => {
           lastError: reachability.reachable ? null : reachability.message,
         }));
 
-        if (token && reachability.reachable) {
-          await connectReceiverWs(cfg, token);
+        if (reachability.reachable && (!needsPw || token)) {
+          await connectReceiverWs(cfg, needsPw ? token : null);
         }
       } catch (err) {
         if (cancelled) return;
@@ -494,7 +505,7 @@ export const AdminPage: React.FC = () => {
               )}
             </div>
 
-            {token && (
+            {wsConnected && (
               <button
                 type="button"
                 onClick={() => void handleDisconnect()}
@@ -507,7 +518,23 @@ export const AdminPage: React.FC = () => {
           </div>
         </header>
 
-        {!token ? (
+        {!backendReady ? (
+          <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-amber-500/30 bg-slate-900/80 p-6 text-center shadow-xl">
+            <h2 className="text-lg font-semibold text-white">
+              Laptop Backend Not Running Yet
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              Double-click <code>Launch-ScreenShare.bat</code> in your project folder to start the local backend server, then click retry.
+            </p>
+            <button
+              type="button"
+              onClick={() => config && void connectReceiverWs(config, token)}
+              className="mt-4 rounded-lg bg-sky-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 transition"
+            >
+              Retry Connection
+            </button>
+          </div>
+        ) : requirePassword && !token ? (
           <div className="mx-auto mt-10 max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
             <div className="flex items-center gap-2.5 text-sky-400">
               <Lock className="h-5 w-5" />
@@ -633,7 +660,7 @@ export const AdminPage: React.FC = () => {
             diagnostics={diagnostics}
             role="receiver"
             onRetest={
-              config && token
+              config
                 ? () => void connectReceiverWs(config, token)
                 : undefined
             }

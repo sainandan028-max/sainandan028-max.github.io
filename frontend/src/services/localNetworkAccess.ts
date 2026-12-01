@@ -10,6 +10,7 @@ export type AddressSpace = 'local' | 'loopback';
 export interface BackendReachabilityResult {
   reachable: boolean;
   permission: LocalNetworkPermissionState;
+  requirePassword?: boolean;
   errorType?:
     | 'PERMISSION_DENIED'
     | 'CONNECTION_REFUSED'
@@ -102,10 +103,19 @@ export async function checkBackendReachability(
       };
     }
 
+    let requirePassword: boolean | undefined;
+    try {
+      const data = (await res.json()) as { requirePassword?: boolean };
+      requirePassword = Boolean(data.requirePassword);
+    } catch {
+      requirePassword = undefined;
+    }
+
     const permissionAfter = await queryLocalNetworkPermission();
     return {
       reachable: true,
       permission: permissionAfter === 'UNKNOWN' || permissionAfter === 'UNSUPPORTED' ? 'GRANTED' : permissionAfter,
+      requirePassword,
       message: `Backend reachable (${latencyMs} ms).`,
       latencyMs,
     };
