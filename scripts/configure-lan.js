@@ -69,8 +69,33 @@ async function main() {
   const autoMode = args.includes('--auto');
   const ipArg = args.find((a) => a.startsWith('--ip='));
   const portArg = args.find((a) => a.startsWith('--port='));
+  const urlArg = args.find((a) => a.startsWith('--url='));
 
   const port = portArg ? Number(portArg.split('=')[1]) : readPortFromEnv();
+
+  if (urlArg) {
+    const rawUrl = urlArg.split('=')[1].trim().replace(/\/+$/, '');
+    const wsUrl = rawUrl
+      .replace(/^https:\/\//i, 'wss://')
+      .replace(/^http:\/\//i, 'ws://');
+    const finalWsUrl = wsUrl.endsWith('/ws') ? wsUrl : `${wsUrl}/ws`;
+    const config = {
+      lanIp: 'remote',
+      port,
+      interfaceName: 'remote-endpoint',
+      senderWebSocketUrl: finalWsUrl,
+      receiverWebSocketUrl: `ws://127.0.0.1:${port}/ws`,
+      updatedAt: new Date().toISOString(),
+    };
+    const writtenPath = writeConfigFile(config);
+    console.log('\n==========================================================');
+    console.log('  FRONTEND CONFIGURATION UPDATED (REMOTE ENDPOINT)');
+    console.log('==========================================================');
+    console.log(`  File: ${writtenPath}`);
+    console.log(JSON.stringify(config, null, 2));
+    console.log('==========================================================\n');
+    return;
+  }
   let selectedIp = ipArg ? ipArg.split('=')[1].trim() : null;
   let selectedName = 'manual';
 

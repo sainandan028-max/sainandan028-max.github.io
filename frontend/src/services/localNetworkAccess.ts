@@ -5,7 +5,7 @@ export type LocalNetworkPermissionState =
   | 'UNSUPPORTED'
   | 'UNKNOWN';
 
-export type AddressSpace = 'local' | 'loopback';
+export type AddressSpace = 'local' | 'loopback' | 'public';
 
 export interface BackendReachabilityResult {
   reachable: boolean;
@@ -26,6 +26,18 @@ export interface BackendReachabilityResult {
 export const LNA_PERMISSION_EXPLANATION =
   "This website needs permission to connect to the screen-sharing server running on the receiver's laptop. Allow this connection to continue.";
 
+function isPrivateLanHost(host: string): boolean {
+  if (/^192\.168\./.test(host) || /^10\./.test(host) || host.endsWith('.local')) {
+    return true;
+  }
+  const match = host.match(/^172\.(\d+)\./);
+  if (match) {
+    const second = Number(match[1]);
+    return second >= 16 && second <= 31;
+  }
+  return false;
+}
+
 export function getAddressSpaceForUrl(wsOrHttpUrl: string): AddressSpace {
   try {
     const parsed = new URL(wsOrHttpUrl);
@@ -33,10 +45,13 @@ export function getAddressSpaceForUrl(wsOrHttpUrl: string): AddressSpace {
     if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
       return 'loopback';
     }
+    if (isPrivateLanHost(host)) {
+      return 'local';
+    }
+    return 'public';
   } catch {
-    // Fallback to local
+    return 'local';
   }
-  return 'local';
 }
 
 export async function queryLocalNetworkPermission(): Promise<LocalNetworkPermissionState> {
@@ -81,13 +96,15 @@ export async function checkBackendReachability(
   const start = performance.now();
 
   try {
-    const fetchInit: RequestInit & { targetAddressSpace?: AddressSpace } = {
+    const fetchInit: RequestInit & { targetAddressSpace?: 'local' | 'loopback' } = {
       method: 'GET',
       mode: 'cors',
       cache: 'no-store',
       signal: controller.signal,
-      targetAddressSpace: addressSpace,
     };
+    if (addressSpace !== 'public') {
+      fetchInit.targetAddressSpace = addressSpace;
+    }
 
     const res = await fetch(`${httpBaseUrl}/api/health`, fetchInit);
     const latencyMs = Math.round(performance.now() - start);
@@ -170,8 +187,12 @@ export function createLocalWebSocket(
   wsUrl: string,
   addressSpace: AddressSpace
 ): { ws: WebSocket; usedTargetAddressSpace: boolean } {
+  if (addressSpace === 'public') {
+    return { ws: new WebSocket(wsUrl), usedTargetAddressSpace: false };
+  }
+
   const WsConstructor = WebSocket as unknown as {
-    new (url: string, options?: { targetAddressSpace?: AddressSpace }): WebSocket;
+    new (url: string, options?: { targetAddressSpace?: 'local' | 'loopback' }): WebSocket;
   };
 
   try {

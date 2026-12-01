@@ -224,7 +224,7 @@ export const SenderPage: React.FC = () => {
     const httpBase = wsUrlToHttpBase(wsUrl);
     const addressSpace = getAddressSpaceForUrl(wsUrl);
 
-    setLnaPromptInfo(LNA_PERMISSION_EXPLANATION);
+    setLnaPromptInfo(addressSpace === 'public' ? null : LNA_PERMISSION_EXPLANATION);
     setStatusBanner('Checking laptop backend reachability...');
 
     const reachability = await checkBackendReachability(httpBase, addressSpace);
