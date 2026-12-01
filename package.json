@@ -1,0 +1,25 @@
+{
+  "name": "live-full-screen-share",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One-to-one live full-screen sharing with GitHub Pages frontend and local laptop Node.js WebSocket/WebRTC backend",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n BACKEND,FRONTEND -c cyan,green \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "node backend/server.js",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "start": "node backend/server.js",
+    "build": "npm --workspace=frontend run build",
+    "detect-ip": "node scripts/detect-lan-ip.js",
+    "configure-lan": "node scripts/configure-lan.js",
+    "test": "node --test backend/tests/*.test.js",
+    "test:backend": "node --test backend/tests/*.test.js",
+    "test:frontend": "npm --workspace=frontend run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

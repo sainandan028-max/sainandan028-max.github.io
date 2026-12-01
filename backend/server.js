@@ -1,0 +1,209 @@
+require('dotenv').config();
+
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const cors = require('cors');
+
+const { AdminAuthManager, extractBearerToken } = require('./authentication');
+const { SessionManager } = require('./sessionManager');
+const { getBackendDiagnostics } = require('./diagnostics');
+const { setupWebSocketServer } = require('./websocket');
+
+function createAppServer(options = {}) {
+  const port = Number(options.port ?? process.env.PORT ?? 8787);
+  const bindHost = options.bindHost ?? process.env.BIND_HOST ?? '0.0.0.0';
+
+  const authManager = new AdminAuthManager(options.authOptions);
+  const sessionManager = new SessionManager();
+
+  const app = express();
+  app.use(express.json({ limit: '16kb' }));
+
+  const allowedOriginsEnv = (process.env.ALLOWED_ORIGINS || '').trim();
+  const allowedOrigins = allowedOriginsEnv
+    ? allowedOriginsEnv.split(',').map((s) => s.trim()).filter(Boolean)
+    : null;
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin || !allowedOrigins) {
+          return callback(null, true);
+        }
+        if (allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('Origin not allowed by CORS'));
+      },
+      methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+    })
+  );
+
+  // Local Network Access / Private Network Access preflight support
+  app.use((req, res, next) => {
+    if (req.headers['access-control-request-private-network']) {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+    next();
+  });
+
+  function requireAdmin(req, res, next) {
+    const token = extractBearerToken(req);
+    const check = authManager.verifyToken(token);
+    if (!check.valid) {
+      return res.status(401).json({
+        ok: false,
+        error: `Unauthorized: ${check.reason}`,
+      });
+    }
+    req.admin = check.payload;
+    req.adminToken = token;
+    next();
+  }
+
+  app.get('/api/health', (req, res) => {
+    res.json({
+      ok: true,
+      service: 'live-screen-share-backend',
+      port,
+      passwordConfigured: authManager.isPasswordConfigured(),
+      session: sessionManager.getStatusSnapshot(),
+      timestamp: Date.now(),
+    });
+  });
+
+  const server = http.createServer(app);
+  const wss = setupWebSocketServer(server, sessionManager, authManager);
+
+  app.get('/api/diagnostics', (req, res) => {
+    const actualPort = server.address()?.port || port;
+    res.json(getBackendDiagnostics(sessionManager, { bindHost, port: actualPort }));
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    const clientIp = (req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    const rateCheck = authManager.checkRateLimit(clientIp);
+    if (!rateCheck.allowed) {
+      return res.status(429).json({
+        ok: false,
+        error: `Too many failed login attempts. Try again in ${rateCheck.retryAfterSeconds} seconds.`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      });
+    }
+
+    if (!authManager.getConfiguredPassword()) {
+      return res.status(503).json({
+        ok: false,
+        error: 'ADMIN_PASSWORD is not configured on the laptop backend (.env).',
+      });
+    }
+
+    const password = req.body?.password;
+    if (!authManager.verifyPassword(password)) {
+      authManager.recordFailedAttempt(clientIp);
+      return res.status(401).json({
+        ok: false,
+        error: 'Invalid administrator password.',
+      });
+    }
+
+    authManager.clearAttempts(clientIp);
+    const issued = authManager.issueToken();
+    return res.json({
+      ok: true,
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      ttlSeconds: issued.ttlSeconds,
+    });
+  });
+
+  app.get('/api/admin/verify', requireAdmin, (req, res) => {
+    res.json({
+      ok: true,
+      role: req.admin.role,
+      expiresAt: req.admin.exp * 1000,
+    });
+  });
+
+  app.post('/api/admin/logout', requireAdmin, (req, res) => {
+    authManager.revokeToken(req.adminToken);
+    const receiver = sessionManager.getReceiver();
+    if (receiver && receiver.ws) {
+      receiver.ws.close(1000, 'Admin logged out');
+    }
+    res.json({ ok: true });
+  });
+
+  return {
+    app,
+    server,
+    wss,
+    authManager,
+    sessionManager,
+    port,
+    bindHost,
+  };
+}
+
+if (require.main === module) {
+  const instance = createAppServer();
+  const pidPath = path.resolve(__dirname, '..', '.server.pid');
+
+  instance.server.listen(instance.port, instance.bindHost, () => {
+    try {
+      fs.writeFileSync(pidPath, String(process.pid), 'utf8');
+    } catch {
+      // Non-fatal
+    }
+
+    const diag = getBackendDiagnostics(instance.sessionManager, {
+      bindHost: instance.bindHost,
+      port: instance.port,
+    });
+
+    console.log('');
+    console.log('==========================================================');
+    console.log('  LIVE FULL-SCREEN SHARE BACKEND RUNNING');
+    console.log('==========================================================');
+    console.log(`  Bind Address : ${instance.bindHost}:${instance.port}`);
+    console.log(`  Receiver WS  : ${diag.receiverEndpoint}`);
+    if (diag.senderEndpoints.length > 0) {
+      diag.senderEndpoints.forEach((ep, i) => {
+        console.log(`  Sender WS #${i + 1} : ${ep}`);
+      });
+    } else {
+      console.log('  Sender WS    : No active non-internal IPv4 LAN interface detected');
+    }
+    if (!instance.authManager.isPasswordConfigured()) {
+      console.log('');
+      console.log('  [WARNING] ADMIN_PASSWORD is missing or still set to default!');
+      console.log('            Set a strong ADMIN_PASSWORD in .env before /admin login.');
+    }
+    console.log('==========================================================');
+    console.log('  Keep this laptop awake and connected to your network.');
+    console.log('  Press Ctrl+C or run stop-server.bat to stop.');
+    console.log('');
+  });
+
+  function shutdown() {
+    try {
+      if (fs.existsSync(pidPath)) fs.unlinkSync(pidPath);
+    } catch {
+      // Ignore
+    }
+    instance.sessionManager.resetSession();
+    instance.wss.close();
+    instance.server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  }
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+module.exports = {
+  createAppServer,
+};
