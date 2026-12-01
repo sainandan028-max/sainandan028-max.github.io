@@ -177,11 +177,8 @@ export function createLocalWebSocket(
   try {
     const ws = new WsConstructor(wsUrl, { targetAddressSpace: addressSpace });
     return { ws, usedTargetAddressSpace: true };
-  } catch (err) {
-    // Browsers without targetAddressSpace support throw TypeError or SyntaxError when 2nd arg is an object
-    if (err instanceof TypeError || err instanceof SyntaxError) {
-      return { ws: new WebSocket(wsUrl), usedTargetAddressSpace: false };
-    }
-    throw err;
+  } catch {
+    // Browsers without WebSocket(url, options) support throw DOMException(SyntaxError) or TypeError
+    return { ws: new WebSocket(wsUrl), usedTargetAddressSpace: false };
   }
 }
