@@ -61,6 +61,7 @@ echo Pushing updated config.json to GitHub Pages...
 git add frontend/public/config.json
 git commit -m "Update remote ngrok WSS endpoint" >nul 2>nul
 git push origin main
+where gh >nul 2>nul && gh workflow run deploy-pages.yml >nul 2>nul
 
 echo.
 echo ==========================================================
