@@ -7,23 +7,49 @@ export interface WebRTCCallbacks {
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
 ];
+
+export async function fetchIceServers(httpBaseUrl: string): Promise<RTCIceServer[]> {
+  try {
+    const headers: Record<string, string> = {};
+    if (httpBaseUrl.includes('ngrok')) {
+      headers['ngrok-skip-browser-warning'] = 'true';
+    }
+    const res = await fetch(`${httpBaseUrl}/api/ice-servers`, {
+      cache: 'no-store',
+      headers,
+    });
+    if (!res.ok) return DEFAULT_ICE_SERVERS;
+    const data = (await res.json()) as { iceServers?: RTCIceServer[] };
+    if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+      return data.iceServers;
+    }
+  } catch {
+    // Fallback to default STUN
+  }
+  return DEFAULT_ICE_SERVERS;
+}
 
 export class WebRTCManager {
   private pc: RTCPeerConnection | null = null;
   private pendingRemoteCandidates: RTCIceCandidateInit[] = [];
   private remoteDescriptionSet = false;
   private callbacks: WebRTCCallbacks;
+  private iceServers: RTCIceServer[];
 
-  constructor(callbacks: WebRTCCallbacks) {
+  constructor(callbacks: WebRTCCallbacks, iceServers?: RTCIceServer[]) {
     this.callbacks = callbacks;
+    this.iceServers =
+      iceServers && iceServers.length > 0 ? iceServers : DEFAULT_ICE_SERVERS;
   }
 
   initPeerConnection(): RTCPeerConnection {
     this.close();
 
     const pc = new RTCPeerConnection({
-      iceServers: DEFAULT_ICE_SERVERS,
+      iceServers: this.iceServers,
+      iceCandidatePoolSize: 4,
     });
 
     this.pc = pc;

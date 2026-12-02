@@ -14,7 +14,7 @@ import {
   getAddressSpaceForUrl,
 } from '../services/localNetworkAccess';
 import { SignallingClient, SignalMessage } from '../services/websocket';
-import { WebRTCManager } from '../services/webrtc';
+import { fetchIceServers, WebRTCManager } from '../services/webrtc';
 import {
   createInitialDiagnostics,
   DiagnosticsState,
@@ -112,6 +112,9 @@ export const AdminPage: React.FC = () => {
 
         case 'offer': {
           if (!msg.sdp) break;
+          const iceServers = config
+            ? await fetchIceServers(wsUrlToHttpBase(config.receiverWebSocketUrl))
+            : undefined;
           const webrtc = new WebRTCManager({
             onIceCandidate: (candidate) => {
               signallingRef.current?.send({
@@ -141,11 +144,15 @@ export const AdminPage: React.FC = () => {
                   ...prev,
                   webrtcConnected: 'FAIL',
                   videoReceiving: 'FAIL',
+                  lastError:
+                    state === 'failed'
+                      ? 'WebRTC peer-to-peer connection failed (likely strict NAT / 4G-5G mobile carrier NAT). Try Wi-Fi or configure an authorized TURN relay in .env.'
+                      : prev.lastError,
                 }));
                 setReceivingVideo(false);
               }
             },
-          });
+          }, iceServers);
           webrtcRef.current = webrtc;
 
           const answer = await webrtc.handleOfferAndCreateAnswer(

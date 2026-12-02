@@ -77,6 +77,24 @@ function createAppServer(options = {}) {
     });
   });
 
+  app.get('/api/ice-servers', (req, res) => {
+    const iceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ];
+    const turnUrls = (process.env.TURN_URLS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (turnUrls.length > 0) {
+      const turnEntry = { urls: turnUrls };
+      if (process.env.TURN_USERNAME) turnEntry.username = process.env.TURN_USERNAME;
+      if (process.env.TURN_CREDENTIAL) turnEntry.credential = process.env.TURN_CREDENTIAL;
+      iceServers.push(turnEntry);
+    }
+    res.json({ iceServers });
+  });
+
   const server = http.createServer(app);
   const wss = setupWebSocketServer(server, sessionManager, authManager);
 

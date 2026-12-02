@@ -36,12 +36,27 @@ export function createInitialDiagnostics(targetEndpoint = ''): DiagnosticsState 
 
 export function formatDiagnosticSummary(diag: DiagnosticsState, role: 'sender' | 'receiver') {
   const website = diag.websiteAccessible === 'PASS' ? 'PASS' : 'FAIL';
-  const backend = diag.backendReachable === 'PASS' ? 'PASS' : 'FAIL';
+  const backend =
+    diag.backendReachable === 'PASS'
+      ? 'PASS'
+      : diag.backendReachable === 'PENDING'
+      ? 'CHECKING'
+      : 'FAIL';
   const localNetwork = diag.localNetworkPermission;
-  const websocket = diag.websocketConnected === 'PASS' ? 'CONNECTED' : 'FAILED';
+  const websocket =
+    diag.websocketConnected === 'PASS'
+      ? 'CONNECTED'
+      : diag.websocketConnected === 'PENDING'
+      ? 'WAITING'
+      : 'FAILED';
   const sender = diag.senderRegistered === 'PASS' ? 'ONLINE' : 'OFFLINE';
   const receiver = diag.receiverAuthenticated === 'PASS' ? 'ONLINE' : 'OFFLINE';
-  const webrtc = diag.webrtcConnected === 'PASS' ? 'CONNECTED' : 'FAILED';
+  const webrtc =
+    diag.webrtcConnected === 'PASS'
+      ? 'CONNECTED'
+      : diag.webrtcConnected === 'PENDING'
+      ? 'WAITING'
+      : 'FAILED';
   const video = diag.videoReceiving === 'PASS' ? 'RECEIVING' : 'NOT RECEIVING';
 
   const reportLines = [
