@@ -29,6 +29,9 @@ if not exist "node_modules" (
   call npm install
 )
 
+echo Starting Keep-Awake helper (prevents Windows sleep)...
+start "lss-keep-awake" /min powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\keep-awake.ps1"
+
 echo Starting ngrok tunnel on port 8787...
 start "ngrok-tunnel" /min ngrok http 8787
 
@@ -74,7 +77,8 @@ start "" cmd /c "timeout /t 3 /nobreak >nul & start https://sainandan028-max.git
 node backend\server.js
 
 echo.
-echo Stopping ngrok tunnel...
+echo Stopping ngrok tunnel and keep-awake...
 taskkill /FI "WINDOWTITLE eq ngrok-tunnel*" /F >nul 2>nul
+taskkill /FI "WINDOWTITLE eq lss-keep-awake*" /F >nul 2>nul
 echo Stopped.
 pause

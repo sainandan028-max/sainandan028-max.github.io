@@ -84,7 +84,7 @@ async function main() {
       port,
       interfaceName: 'remote-endpoint',
       senderWebSocketUrl: finalWsUrl,
-      receiverWebSocketUrl: `ws://127.0.0.1:${port}/ws`,
+      receiverWebSocketUrl: finalWsUrl,
       updatedAt: new Date().toISOString(),
     };
     const writtenPath = writeConfigFile(config);

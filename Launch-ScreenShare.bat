@@ -42,11 +42,15 @@ echo   Keep this window open and your laptop awake during sharing.
 echo ==========================================================
 echo.
 
+:: Start Keep-Awake helper
+start "lss-keep-awake" /min powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\keep-awake.ps1"
+
 :: Open /admin in default browser after 2 seconds so backend is listening
 start "" cmd /c "timeout /t 2 /nobreak >nul & start https://sainandan028-max.github.io/admin"
 
 node backend\server.js
 
+taskkill /FI "WINDOWTITLE eq lss-keep-awake*" /F >nul 2>nul
 echo.
 echo Backend stopped.
 pause
