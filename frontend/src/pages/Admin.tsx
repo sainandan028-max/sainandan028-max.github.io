@@ -44,6 +44,7 @@ export const AdminPage: React.FC = () => {
   const [senderOnline, setSenderOnline] = useState(false);
   const [senderSharing, setSenderSharing] = useState(false);
   const [receivingVideo, setReceivingVideo] = useState(false);
+  const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
   const [sentMessages, setSentMessages] = useState<SentAdminMessage[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsState>(() =>
     createInitialDiagnostics()
@@ -61,6 +62,7 @@ export const AdminPage: React.FC = () => {
     }
     webrtcRef.current?.close();
     setReceivingVideo(false);
+    setNeedsTapToPlay(false);
     setDiagnostics((prev) => ({
       ...prev,
       webrtcConnected: 'PENDING',
@@ -123,7 +125,10 @@ export const AdminPage: React.FC = () => {
             onTrack: (stream) => {
               if (videoRef.current) {
                 videoRef.current.srcObject = stream;
-                void videoRef.current.play().catch(() => {});
+                void videoRef.current
+                  .play()
+                  .then(() => setNeedsTapToPlay(false))
+                  .catch(() => setNeedsTapToPlay(true));
               }
               setReceivingVideo(true);
               setDiagnostics((prev) => ({
@@ -638,6 +643,22 @@ export const AdminPage: React.FC = () => {
                     receivingVideo ? 'block' : 'hidden'
                   }`}
                 />
+                {receivingVideo && needsTapToPlay && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (videoRef.current) {
+                        void videoRef.current
+                          .play()
+                          .then(() => setNeedsTapToPlay(false))
+                          .catch(() => {});
+                      }
+                    }}
+                    className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm font-semibold text-white"
+                  >
+                    Tap to Play Live Screen
+                  </button>
+                )}
                 {!receivingVideo && (
                   <div className="flex flex-col items-center gap-2 px-6 text-center text-slate-500">
                     <Monitor className="h-10 w-10 text-slate-700" />

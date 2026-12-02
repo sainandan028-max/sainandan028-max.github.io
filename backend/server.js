@@ -82,12 +82,18 @@ function createAppServer(options = {}) {
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
     ];
-    const turnUrls = (process.env.TURN_URLS || '')
+    const configuredUrls = (process.env.TURN_URLS || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    if (turnUrls.length > 0) {
-      const turnEntry = { urls: turnUrls };
+    const stunOnlyUrls = configuredUrls.filter((u) => u.startsWith('stun:'));
+    const turnOnlyUrls = configuredUrls.filter((u) => !u.startsWith('stun:'));
+
+    for (const stunUrl of stunOnlyUrls) {
+      iceServers.push({ urls: stunUrl });
+    }
+    if (turnOnlyUrls.length > 0) {
+      const turnEntry = { urls: turnOnlyUrls };
       if (process.env.TURN_USERNAME) turnEntry.username = process.env.TURN_USERNAME;
       if (process.env.TURN_CREDENTIAL) turnEntry.credential = process.env.TURN_CREDENTIAL;
       iceServers.push(turnEntry);

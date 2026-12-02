@@ -67,13 +67,15 @@ echo.
 echo ==========================================================
 echo   READY!
 echo   GitHub Pages is updating (~30 seconds to go live).
-echo   Receiver URL (opening now) : https://sainandan028-max.github.io/admin
-echo   Share this with friend     : https://sainandan028-max.github.io/
-echo   Keep this window AND the minimized ngrok window open!
+echo.
+echo   Open on YOUR MOBILE        : https://sainandan028-max.github.io/admin
+echo   Share with FRIEND          : https://sainandan028-max.github.io/
+echo.
+echo   (Laptop will NOT open /admin so your mobile can receive.)
+echo   Keep this window AND the minimized ngrok/keep-awake windows open!
+echo   Plug in laptop charger and do NOT close the laptop lid.
 echo ==========================================================
 echo.
-
-start "" cmd /c "timeout /t 3 /nobreak >nul & start https://sainandan028-max.github.io/admin"
 
 node backend\server.js
 

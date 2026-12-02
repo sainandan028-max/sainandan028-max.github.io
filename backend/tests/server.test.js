@@ -251,3 +251,31 @@ test('passwordless loopback /admin mode when ADMIN_PASSWORD is empty', async () 
     await stopTestServer(srv);
   }
 });
+
+test('/api/ice-servers separates STUN and TURN entries from env', async () => {
+  const prevUrls = process.env.TURN_URLS;
+  const prevUser = process.env.TURN_USERNAME;
+  const prevCred = process.env.TURN_CREDENTIAL;
+  process.env.TURN_URLS = 'stun:stun.relay.metered.ca:80,turn:asia.relay.metered.ca:80';
+  process.env.TURN_USERNAME = 'u1';
+  process.env.TURN_CREDENTIAL = 'p1';
+
+  const srv = await startTestServer('');
+  try {
+    const res = await fetch(`${srv.baseUrl}/api/ice-servers`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    const stunEntry = data.iceServers.find((s) => s.urls === 'stun:stun.relay.metered.ca:80');
+    const turnEntry = data.iceServers.find((s) => Array.isArray(s.urls));
+    assert.ok(stunEntry);
+    assert.equal(stunEntry.username, undefined);
+    assert.deepEqual(turnEntry.urls, ['turn:asia.relay.metered.ca:80']);
+    assert.equal(turnEntry.username, 'u1');
+    assert.equal(turnEntry.credential, 'p1');
+  } finally {
+    process.env.TURN_URLS = prevUrls || '';
+    process.env.TURN_USERNAME = prevUser || '';
+    process.env.TURN_CREDENTIAL = prevCred || '';
+    await stopTestServer(srv);
+  }
+});
