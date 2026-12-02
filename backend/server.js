@@ -8,6 +8,7 @@ const cors = require('cors');
 
 const { AdminAuthManager, extractBearerToken } = require('./authentication');
 const { SessionManager } = require('./sessionManager');
+const { RecordingManager } = require('./recording');
 const { getBackendDiagnostics } = require('./diagnostics');
 const { setupWebSocketServer } = require('./websocket');
 
@@ -17,6 +18,7 @@ function createAppServer(options = {}) {
 
   const authManager = new AdminAuthManager(options.authOptions);
   const sessionManager = new SessionManager();
+  const recordingManager = new RecordingManager(options.recordingsDir);
 
   const app = express();
   app.use(express.json({ limit: '16kb' }));
@@ -38,7 +40,12 @@ function createAppServer(options = {}) {
         return callback(new Error('Origin not allowed by CORS'));
       },
       methods: ['GET', 'POST', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'ngrok-skip-browser-warning',
+        'X-Recording-Peer-Id',
+      ],
     })
   );
 
@@ -101,8 +108,53 @@ function createAppServer(options = {}) {
     res.json({ iceServers });
   });
 
+  app.post('/api/recordings/start', (req, res) => {
+    const { peerId, consent, mimeType } = req.body || {};
+    if (consent !== true) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Explicit sender recording consent is required.',
+      });
+    }
+    const sender = sessionManager.getSender();
+    if (!sender || sender.id !== peerId) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Only the active connected sender can start a consented recording.',
+      });
+    }
+    const record = recordingManager.startRecording(sender.id, mimeType);
+    return res.json({
+      ok: true,
+      recordingId: record.id,
+      fileName: record.fileName,
+    });
+  });
+
+  app.post(
+    '/api/recordings/:id/chunk',
+    express.raw({ type: 'application/octet-stream', limit: '25mb' }),
+    (req, res) => {
+      const peerId = String(req.headers['x-recording-peer-id'] || '');
+      const result = recordingManager.appendChunk(req.params.id, peerId, req.body);
+      if (!result.ok) {
+        return res.status(result.status || 400).json(result);
+      }
+      return res.json(result);
+    }
+  );
+
+  app.post('/api/recordings/:id/finish', async (req, res) => {
+    const peerId = String(req.body?.peerId || '');
+    const result = await recordingManager.finishRecording(req.params.id, peerId, true);
+    if (!result.ok) {
+      return res.status(result.status || 400).json(result);
+    }
+    return res.json(result);
+  });
+
   const server = http.createServer(app);
-  const wss = setupWebSocketServer(server, sessionManager, authManager);
+  const wss = setupWebSocketServer(server, sessionManager, authManager, recordingManager);
 
   app.get('/api/diagnostics', (req, res) => {
     const actualPort = server.address()?.port || port;
@@ -169,6 +221,7 @@ function createAppServer(options = {}) {
     wss,
     authManager,
     sessionManager,
+    recordingManager,
     port,
     bindHost,
   };

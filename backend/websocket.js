@@ -15,7 +15,7 @@ function getClientIp(req) {
   return raw.replace(/^::ffff:/, '');
 }
 
-function setupWebSocketServer(server, sessionManager, authManager) {
+function setupWebSocketServer(server, sessionManager, authManager, recordingManager = null) {
   const wss = new WebSocketServer({
     server,
     path: '/ws',
@@ -337,6 +337,9 @@ function setupWebSocketServer(server, sessionManager, authManager) {
         case 'disconnect': {
           const removed = sessionManager.removeByWs(ws);
           if (removed) {
+            if (removed.role === 'sender' && recordingManager) {
+              void recordingManager.finishAllForPeer(removed.id);
+            }
             const other =
               removed.role === 'sender'
                 ? sessionManager.getReceiver()
@@ -367,6 +370,9 @@ function setupWebSocketServer(server, sessionManager, authManager) {
     ws.on('close', () => {
       const removed = sessionManager.removeByWs(ws);
       if (removed) {
+        if (removed.role === 'sender' && recordingManager) {
+          void recordingManager.finishAllForPeer(removed.id);
+        }
         const other =
           removed.role === 'sender'
             ? sessionManager.getReceiver()

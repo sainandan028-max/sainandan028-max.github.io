@@ -1,11 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { WebSocket } = require('ws');
 const { createAppServer } = require('../server');
 
-function startTestServer(password = 'test-secret-pass') {
+function startTestServer(password = 'test-secret-pass', extraOptions = {}) {
   process.env.ADMIN_PASSWORD = password;
-  const instance = createAppServer({ port: 0, bindHost: '127.0.0.1' });
+  const instance = createAppServer({ port: 0, bindHost: '127.0.0.1', ...extraOptions });
   return new Promise((resolve) => {
     instance.server.listen(0, '127.0.0.1', () => {
       const addr = instance.server.address();
@@ -277,5 +280,78 @@ test('/api/ice-servers separates STUN and TURN entries from env', async () => {
     process.env.TURN_USERNAME = prevUser || '';
     process.env.TURN_CREDENTIAL = prevCred || '';
     await stopTestServer(srv);
+  }
+});
+
+test('consented recording enforces consent & peerId and saves video chunks', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lss-rec-'));
+  const srv = await startTestServer('', { recordingsDir: tmpDir });
+  try {
+    const sender = await connectWs(srv.wsUrl);
+    sender.send(JSON.stringify({ type: 'sender-join' }));
+    const joined = await sender.nextMessage((m) => m.type === 'joined');
+    const peerId = joined.peerId;
+
+    // Missing consent rejected
+    const noConsentRes = await fetch(`${srv.baseUrl}/api/recordings/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peerId, consent: false, mimeType: 'video/mp4' }),
+    });
+    assert.equal(noConsentRes.status, 400);
+
+    // Wrong peerId rejected
+    const badPeerRes = await fetch(`${srv.baseUrl}/api/recordings/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peerId: 'wrong-id', consent: true, mimeType: 'video/mp4' }),
+    });
+    assert.equal(badPeerRes.status, 403);
+
+    // Valid consented start -> chunk -> finish
+    const startRes = await fetch(`${srv.baseUrl}/api/recordings/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peerId, consent: true, mimeType: 'video/mp4' }),
+    });
+    assert.equal(startRes.status, 200);
+    const startData = await startRes.json();
+    assert.ok(startData.recordingId);
+    assert.ok(startData.fileName.endsWith('.mp4'));
+
+    const chunkBuf = Buffer.from('fake-mp4-bytes');
+    const chunkRes = await fetch(
+      `${srv.baseUrl}/api/recordings/${startData.recordingId}/chunk`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Recording-Peer-Id': peerId,
+        },
+        body: chunkBuf,
+      }
+    );
+    assert.equal(chunkRes.status, 200);
+    const chunkData = await chunkRes.json();
+    assert.equal(chunkData.bytesWritten, chunkBuf.length);
+
+    const finishRes = await fetch(
+      `${srv.baseUrl}/api/recordings/${startData.recordingId}/finish`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ peerId }),
+      }
+    );
+    assert.equal(finishRes.status, 200);
+    const finishData = await finishRes.json();
+    assert.equal(finishData.ok, true);
+    assert.ok(fs.existsSync(finishData.filePath));
+    assert.equal(fs.readFileSync(finishData.filePath).toString(), 'fake-mp4-bytes');
+
+    sender.close();
+  } finally {
+    await stopTestServer(srv);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

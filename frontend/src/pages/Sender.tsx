@@ -7,6 +7,7 @@ import {
   WifiOff,
   Bell,
   AlertCircle,
+  Disc,
 } from 'lucide-react';
 import { AppConfig, loadAppConfig, wsUrlToHttpBase } from '../config/appConfig';
 import {
@@ -16,6 +17,7 @@ import {
 } from '../services/localNetworkAccess';
 import { SignallingClient, SignalMessage } from '../services/websocket';
 import { captureEntireScreen, stopMediaStream } from '../services/screenCapture';
+import { ScreenRecordingUploader } from '../services/screenRecorder';
 import { fetchIceServers, WebRTCManager } from '../services/webrtc';
 import {
   createInitialDiagnostics,
@@ -32,6 +34,9 @@ export const SenderPage: React.FC = () => {
   const [wsConnected, setWsConnected] = useState(false);
   const [receiverOnline, setReceiverOnline] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [recordingConsent, setRecordingConsent] = useState(false);
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [recordingInfo, setRecordingInfo] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string>('Connecting to receiver laptop...');
   const [captureWarning, setCaptureWarning] = useState<string | null>(null);
   const [lnaPromptInfo, setLnaPromptInfo] = useState<string | null>(null);
@@ -51,18 +56,108 @@ export const SenderPage: React.FC = () => {
   const webrtcRef = useRef<WebRTCManager | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sharingRef = useRef(false);
+  const receiverOnlineRef = useRef(false);
+  const peerIdRef = useRef<string | null>(null);
+  const displaySurfaceRef = useRef<string>('monitor');
+  const recorderRef = useRef<ScreenRecordingUploader | null>(null);
+  const configRef = useRef<AppConfig | null>(null);
   const iceServersRef = useRef<RTCIceServer[] | undefined>(undefined);
 
   useEffect(() => {
     sharingRef.current = sharing;
   }, [sharing]);
 
+  useEffect(() => {
+    receiverOnlineRef.current = receiverOnline;
+  }, [receiverOnline]);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  const startWebRTCForStream = useCallback(
+    async (stream: MediaStream, displaySurface: string) => {
+      const videoTrack = stream.getVideoTracks()[0];
+      if (!videoTrack) return;
+
+      const cfg = configRef.current;
+      const iceServers =
+        iceServersRef.current ||
+        (cfg
+          ? await fetchIceServers(wsUrlToHttpBase(cfg.senderWebSocketUrl))
+          : undefined);
+
+      const webrtc = new WebRTCManager(
+        {
+          onIceCandidate: (candidate) => {
+            signallingRef.current?.send({
+              type: 'ice-candidate',
+              candidate,
+            });
+          },
+          onConnectionStateChange: (state) => {
+            if (state === 'connected') {
+              setDiagnostics((prev) => ({
+                ...prev,
+                webrtcConnected: 'PASS',
+                videoReceiving: 'PASS',
+              }));
+            } else if (state === 'failed' || state === 'disconnected') {
+              setDiagnostics((prev) => ({
+                ...prev,
+                webrtcConnected: 'FAIL',
+                videoReceiving: 'FAIL',
+                lastError:
+                  state === 'failed'
+                    ? 'WebRTC peer-to-peer connection failed (likely strict NAT / 4G-5G mobile carrier NAT). Connect both devices to Wi-Fi or configure an authorized TURN relay in .env.'
+                    : prev.lastError,
+              }));
+            }
+          },
+        },
+        iceServers
+      );
+      webrtcRef.current = webrtc;
+
+      try {
+        const offer = await webrtc.createOfferWithTrack(videoTrack, stream);
+        signallingRef.current?.send({
+          type: 'status',
+          sharing: true,
+          displaySurface,
+        });
+        signallingRef.current?.send({
+          type: 'offer',
+          sdp: offer,
+        });
+        setDiagnostics((prev) => ({
+          ...prev,
+          sdpExchanged: 'PASS',
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setCaptureWarning(`Failed to start WebRTC stream: ${msg}`);
+        setDiagnostics((prev) => ({ ...prev, lastError: msg }));
+      }
+    },
+    []
+  );
+
   const stopSharingInternal = useCallback((notifyServer = true) => {
+    const activeRecorder = recorderRef.current;
+    recorderRef.current = null;
+    if (activeRecorder) {
+      setRecordingActive(false);
+      void activeRecorder.stop();
+    }
+
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     webrtcRef.current?.close();
+    webrtcRef.current = null;
     setSharing(false);
     setCaptureWarning(null);
+    setRecordingInfo(null);
 
     if (notifyServer) {
       signallingRef.current?.send({
@@ -113,35 +208,62 @@ export const SenderPage: React.FC = () => {
     async (msg: SignalMessage) => {
       switch (msg.type) {
         case 'joined': {
-          setReceiverOnline(Boolean(msg.receiverOnline));
+          peerIdRef.current = msg.peerId ? String(msg.peerId) : null;
+          const rxOnline = Boolean(msg.receiverOnline);
+          receiverOnlineRef.current = rxOnline;
+          setReceiverOnline(rxOnline);
           setDiagnostics((prev) => ({
             ...prev,
             senderRegistered: 'PASS',
-            receiverAuthenticated: msg.receiverOnline ? 'PASS' : 'PENDING',
+            receiverAuthenticated: rxOnline ? 'PASS' : 'PENDING',
           }));
           break;
         }
 
         case 'status': {
           const rxOnline = Boolean(msg.receiverOnline);
+          receiverOnlineRef.current = rxOnline;
           setReceiverOnline(rxOnline);
           setDiagnostics((prev) => ({
             ...prev,
             receiverAuthenticated: rxOnline ? 'PASS' : 'PENDING',
           }));
           if (!rxOnline && sharingRef.current) {
-            stopSharingInternal(false);
-            setStatusBanner('Receiver disconnected. Waiting for receiver...');
+            if (recorderRef.current) {
+              // Receiver went offline, but consented recording continues safely
+              webrtcRef.current?.close();
+              webrtcRef.current = null;
+            } else {
+              stopSharingInternal(false);
+              setStatusBanner('Receiver disconnected. Waiting for receiver...');
+            }
+          } else if (
+            rxOnline &&
+            sharingRef.current &&
+            streamRef.current &&
+            !webrtcRef.current
+          ) {
+            void startWebRTCForStream(
+              streamRef.current,
+              displaySurfaceRef.current
+            );
           }
           break;
         }
 
         case 'peer-ready': {
+          receiverOnlineRef.current = true;
           setReceiverOnline(true);
           setDiagnostics((prev) => ({
             ...prev,
             receiverAuthenticated: 'PASS',
           }));
+          if (sharingRef.current && streamRef.current && !webrtcRef.current) {
+            void startWebRTCForStream(
+              streamRef.current,
+              displaySurfaceRef.current
+            );
+          }
           break;
         }
 
@@ -173,8 +295,14 @@ export const SenderPage: React.FC = () => {
 
         case 'peer-disconnected': {
           if (msg.role === 'receiver') {
+            receiverOnlineRef.current = false;
             setReceiverOnline(false);
-            stopSharingInternal(false);
+            if (recorderRef.current) {
+              webrtcRef.current?.close();
+              webrtcRef.current = null;
+            } else {
+              stopSharingInternal(false);
+            }
             setDiagnostics((prev) => ({
               ...prev,
               receiverAuthenticated: 'PENDING',
@@ -217,7 +345,7 @@ export const SenderPage: React.FC = () => {
         }
       }
     },
-    [showBackgroundNotificationIfHidden, stopSharingInternal]
+    [showBackgroundNotificationIfHidden, startWebRTCForStream, stopSharingInternal]
   );
 
   const connectToBackend = useCallback(async (loadedConfig: AppConfig) => {
@@ -313,8 +441,9 @@ export const SenderPage: React.FC = () => {
   }, [connectToBackend, stopSharingInternal]);
 
   const handleStartSharing = async () => {
-    if (!wsConnected || !receiverOnline || sharing) return;
+    if (!wsConnected || sharing || (!receiverOnline && !recordingConsent)) return;
     setCaptureWarning(null);
+    setRecordingInfo(null);
     setDiagnostics((prev) => ({ ...prev, lastError: null }));
 
     const capture = await captureEntireScreen();
@@ -329,67 +458,35 @@ export const SenderPage: React.FC = () => {
     }
 
     streamRef.current = capture.stream;
+    displaySurfaceRef.current = capture.displaySurface;
     setSharing(true);
 
     capture.track.onended = () => {
       stopSharingInternal(true);
     };
 
-    const iceServers = iceServersRef.current || (
-      config
-        ? await fetchIceServers(wsUrlToHttpBase(config.senderWebSocketUrl))
-        : undefined
-    );
+    if (recordingConsent && peerIdRef.current && configRef.current) {
+      try {
+        const httpBase = wsUrlToHttpBase(configRef.current.senderWebSocketUrl);
+        const uploader = new ScreenRecordingUploader(httpBase, peerIdRef.current);
+        const { fileName } = await uploader.start(capture.stream);
+        recorderRef.current = uploader;
+        setRecordingActive(true);
+        setRecordingInfo(`Recording active (consented) — saving to ${fileName}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setCaptureWarning(`Recording failed to start: ${msg}`);
+      }
+    }
 
-    const webrtc = new WebRTCManager({
-      onIceCandidate: (candidate) => {
-        signallingRef.current?.send({
-          type: 'ice-candidate',
-          candidate,
-        });
-      },
-      onConnectionStateChange: (state) => {
-        if (state === 'connected') {
-          setDiagnostics((prev) => ({
-            ...prev,
-            webrtcConnected: 'PASS',
-            videoReceiving: 'PASS',
-          }));
-        } else if (state === 'failed' || state === 'disconnected') {
-          setDiagnostics((prev) => ({
-            ...prev,
-            webrtcConnected: 'FAIL',
-            videoReceiving: 'FAIL',
-            lastError:
-              state === 'failed'
-                ? 'WebRTC peer-to-peer connection failed (likely strict NAT / 4G-5G mobile carrier NAT). Connect both devices to Wi-Fi or configure an authorized TURN relay in .env.'
-                : prev.lastError,
-          }));
-        }
-      },
-    }, iceServers);
-    webrtcRef.current = webrtc;
-
-    try {
-      const offer = await webrtc.createOfferWithTrack(capture.track, capture.stream);
+    if (receiverOnlineRef.current) {
+      await startWebRTCForStream(capture.stream, capture.displaySurface);
+    } else {
       signallingRef.current?.send({
         type: 'status',
         sharing: true,
         displaySurface: capture.displaySurface,
       });
-      signallingRef.current?.send({
-        type: 'offer',
-        sdp: offer,
-      });
-      setDiagnostics((prev) => ({
-        ...prev,
-        sdpExchanged: 'PASS',
-      }));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      stopSharingInternal(true);
-      setCaptureWarning(`Failed to start WebRTC stream: ${msg}`);
-      setDiagnostics((prev) => ({ ...prev, lastError: msg }));
     }
   };
 
@@ -413,8 +510,12 @@ export const SenderPage: React.FC = () => {
 
   const currentStatusText = !wsConnected
     ? statusBanner
-    : !receiverOnline
+    : sharing && !receiverOnline && recordingActive
+    ? 'Recording consented copy — Waiting for receiver to view live'
+    : !receiverOnline && !recordingConsent
     ? 'Waiting for receiver'
+    : !receiverOnline && recordingConsent
+    ? 'Ready to share & record (receiver currently offline)'
     : sharing
     ? 'Sharing entire screen live'
     : 'Receiver online — Ready to share';
@@ -508,11 +609,36 @@ export const SenderPage: React.FC = () => {
               </div>
             )}
 
-            <div className="mt-6 flex flex-wrap gap-3">
+            {recordingInfo && (
+              <div className="mt-4 flex items-center gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+                <Disc className="h-4 w-4 shrink-0 text-rose-400 animate-pulse" />
+                <span>{recordingInfo}</span>
+              </div>
+            )}
+
+            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3.5 text-xs text-slate-300 hover:border-slate-700">
+              <input
+                type="checkbox"
+                checked={recordingConsent}
+                disabled={sharing}
+                onChange={(e) => setRecordingConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500 disabled:opacity-50"
+              />
+              <span>
+                <strong className="text-slate-100">
+                  Allow recording (Optional):
+                </strong>{' '}
+                I consent to saving a video copy of this screen share on the
+                receiver&apos;s laptop (continues recording even if the receiver
+                goes offline).
+              </span>
+            </label>
+
+            <div className="mt-4 flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={handleStartSharing}
-                disabled={!wsConnected || !receiverOnline || sharing}
+                disabled={!wsConnected || sharing || (!receiverOnline && !recordingConsent)}
                 className="inline-flex flex-1 min-w-[200px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40 transition"
               >
                 <Monitor className="h-4 w-4" />
