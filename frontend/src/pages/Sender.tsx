@@ -51,6 +51,7 @@ export const SenderPage: React.FC = () => {
   const webrtcRef = useRef<WebRTCManager | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sharingRef = useRef(false);
+  const iceServersRef = useRef<RTCIceServer[] | undefined>(undefined);
 
   useEffect(() => {
     sharingRef.current = sharing;
@@ -243,6 +244,7 @@ export const SenderPage: React.FC = () => {
     }
 
     setLnaPromptInfo(null);
+    iceServersRef.current = await fetchIceServers(httpBase);
 
     if (!signallingRef.current) {
       signallingRef.current = new SignallingClient(
@@ -333,9 +335,11 @@ export const SenderPage: React.FC = () => {
       stopSharingInternal(true);
     };
 
-    const iceServers = config
-      ? await fetchIceServers(wsUrlToHttpBase(config.senderWebSocketUrl))
-      : undefined;
+    const iceServers = iceServersRef.current || (
+      config
+        ? await fetchIceServers(wsUrlToHttpBase(config.senderWebSocketUrl))
+        : undefined
+    );
 
     const webrtc = new WebRTCManager({
       onIceCandidate: (candidate) => {

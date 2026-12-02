@@ -53,6 +53,7 @@ export const AdminPage: React.FC = () => {
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const signallingRef = useRef<SignallingClient | null>(null);
   const webrtcRef = useRef<WebRTCManager | null>(null);
+  const iceServersRef = useRef<RTCIceServer[] | undefined>(undefined);
 
   const clearVideoStream = useCallback(() => {
     if (videoRef.current) {
@@ -112,9 +113,6 @@ export const AdminPage: React.FC = () => {
 
         case 'offer': {
           if (!msg.sdp) break;
-          const iceServers = config
-            ? await fetchIceServers(wsUrlToHttpBase(config.receiverWebSocketUrl))
-            : undefined;
           const webrtc = new WebRTCManager({
             onIceCandidate: (candidate) => {
               signallingRef.current?.send({
@@ -152,7 +150,7 @@ export const AdminPage: React.FC = () => {
                 setReceivingVideo(false);
               }
             },
-          }, iceServers);
+          }, iceServersRef.current);
           webrtcRef.current = webrtc;
 
           const answer = await webrtc.handleOfferAndCreateAnswer(
@@ -272,6 +270,8 @@ export const AdminPage: React.FC = () => {
         setWsConnected(false);
         return;
       }
+
+      iceServersRef.current = await fetchIceServers(httpBase);
 
       if (!signallingRef.current) {
         signallingRef.current = new SignallingClient(
