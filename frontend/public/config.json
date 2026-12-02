@@ -1,8 +1,8 @@
 {
-  "lanIp": "192.168.29.76",
+  "lanIp": "remote",
   "port": 8787,
-  "interfaceName": "Wi-Fi",
-  "senderWebSocketUrl": "ws://192.168.29.76:8787/ws",
-  "receiverWebSocketUrl": "ws://127.0.0.1:8787/ws",
-  "updatedAt": "2026-12-01T18:27:58.010Z"
+  "interfaceName": "remote-endpoint",
+  "senderWebSocketUrl": "wss://reynalda-sleepless-tuneably.ngrok-free.dev/ws",
+  "receiverWebSocketUrl": "wss://reynalda-sleepless-tuneably.ngrok-free.dev/ws",
+  "updatedAt": "2026-12-02T18:51:25.637Z"
 }
